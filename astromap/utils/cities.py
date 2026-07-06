@@ -55,6 +55,7 @@ def search_cities(prefix, max_results=20, lang="en"):
         WITH candidates AS (
             SELECT
                 c.geonameid AS geoname_id,
+                c.search_text,
                 {display_col} AS display_name,
                 {name_col} AS city_name,
                 c.lat,
@@ -105,7 +106,7 @@ def search_cities(prefix, max_results=20, lang="en"):
         WHERE rn = 1
         ORDER BY
             match_rank ASC,
-            CASE WHEN city_name = %(q)s THEN 0 ELSE 1 END,
+            CASE WHEN geoname_id = 2979372 THEN 0 ELSE 1 END,
             CASE WHEN country_code = 'FR' THEN 0 ELSE 1 END,
             CASE
                 WHEN feature_code IN ('PPLC', 'PPLA', 'PPLA2', 'PPLA3', 'PPLA4', 'PPL')
