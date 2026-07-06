@@ -36,8 +36,8 @@ def search_cities(prefix, max_results=20, lang="en"):
     Retourne une liste de tuples :
     (display, name, lat, lon, tz)
     """
-    q = _normalize_name(prefix)
-    if not q:
+    prefix_norm = _normalize_name(prefix)
+    if not prefix_norm:
         return []
 
     display_col = (
@@ -51,8 +51,8 @@ def search_cities(prefix, max_results=20, lang="en"):
         else "COALESCE(c.name_en, c.name)"
     )
 
-    sql = f"""
-        WITH candidates AS (
+    sql_prefix = f"""
+        WITH ranked AS (
             SELECT
                 c.geonameid AS geoname_id,
                 {display_col} AS display_name,
@@ -60,37 +60,33 @@ def search_cities(prefix, max_results=20, lang="en"):
                 c.lat,
                 c.lon,
                 c.tz,
-                c.country_code,
-                c.feature_code,
                 COALESCE(c.population, 0) AS population,
                 CASE
                     WHEN c.search_text = %(q)s THEN 0
-                    WHEN ca.alias_norm = %(q)s THEN 1
-                    WHEN c.search_text LIKE %(prefix)s THEN 2
-                    WHEN ca.alias_norm LIKE %(prefix)s THEN 3
-                    WHEN c.search_text LIKE %(contains)s THEN 4
-                    WHEN ca.alias_norm LIKE %(contains)s THEN 5
-                    ELSE 9
-                END AS match_rank
+                    WHEN ca.alias_norm = %(q)s THEN 0
+                    ELSE 1
+                END AS rank,
+                ROW_NUMBER() OVER (
+                    PARTITION BY c.geonameid
+                    ORDER BY
+                        CASE
+                            WHEN c.search_text = %(q)s THEN 0
+                            WHEN ca.alias_norm = %(q)s THEN 0
+                            ELSE 1
+                        END,
+                        CASE
+                            WHEN ca.alias_norm IS NOT NULL AND ca.alias_norm LIKE %(prefix)s
+                                THEN LENGTH(ca.alias_norm)
+                            ELSE LENGTH(c.search_text)
+                        END ASC,
+                        COALESCE(c.population, 0) DESC,
+                        {display_col} ASC
+                ) AS rn
             FROM cities c
             LEFT JOIN city_aliases ca
                 ON ca.geonameid = c.geonameid
             WHERE c.search_text LIKE %(prefix)s
                OR ca.alias_norm LIKE %(prefix)s
-               OR c.search_text LIKE %(contains)s
-               OR ca.alias_norm LIKE %(contains)s
-        ),
-        ranked AS (
-            SELECT
-                *,
-                ROW_NUMBER() OVER (
-                    PARTITION BY geoname_id
-                    ORDER BY
-                        match_rank ASC,
-                        population DESC,
-                        display_name ASC
-                ) AS rn
-            FROM candidates
         )
         SELECT
             geoname_id,
@@ -98,32 +94,76 @@ def search_cities(prefix, max_results=20, lang="en"):
             city_name,
             lat,
             lon,
-            tz,
-            population,
-            match_rank
+            tz
         FROM ranked
         WHERE rn = 1
-        ORDER BY
-            match_rank ASC,
-            CASE WHEN country_code = 'FR' THEN 0 ELSE 1 END,
-            CASE
-                WHEN feature_code IN ('PPLC', 'PPLA', 'PPLA2', 'PPLA3', 'PPLA4', 'PPL')
-                THEN 0 ELSE 1
-            END,
-            population DESC,
-            display_name ASC
+        ORDER BY rank ASC, population DESC, display_name ASC
         LIMIT %(limit)s
     """
 
     rows = _run_query(
-        sql,
+        sql_prefix,
         {
-            "q": q,
-            "prefix": f"{q}%",
-            "contains": f"%{q}%",
+            "q": prefix_norm,
+            "prefix": f"{prefix_norm}%",
             "limit": max_results,
         },
     )
+
+    if not rows and len(prefix_norm) >= 3:
+        sql_contains = f"""
+            WITH ranked AS (
+                SELECT
+                    c.geonameid AS geoname_id,
+                    {display_col} AS display_name,
+                    {name_col} AS city_name,
+                    c.lat,
+                    c.lon,
+                    c.tz,
+                    COALESCE(c.population, 0) AS population,
+                    CASE
+                        WHEN c.search_text = %(q)s THEN 0
+                        WHEN ca.alias_norm = %(q)s THEN 0
+                        ELSE 1
+                    END AS rank,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY c.geonameid
+                        ORDER BY
+                            CASE
+                                WHEN c.search_text = %(q)s THEN 0
+                                WHEN ca.alias_norm = %(q)s THEN 0
+                                ELSE 1
+                            END,
+                            COALESCE(c.population, 0) DESC,
+                            {display_col} ASC
+                    ) AS rn
+                FROM cities c
+                LEFT JOIN city_aliases ca
+                    ON ca.geonameid = c.geonameid
+                WHERE c.search_text LIKE %(contains)s
+                   OR ca.alias_norm LIKE %(contains)s
+            )
+            SELECT
+                geoname_id,
+                display_name,
+                city_name,
+                lat,
+                lon,
+                tz
+            FROM ranked
+            WHERE rn = 1
+            ORDER BY rank ASC, population DESC, display_name ASC
+            LIMIT %(limit)s
+        """
+
+        rows = _run_query(
+            sql_contains,
+            {
+                "q": prefix_norm,
+                "contains": f"%{prefix_norm}%",
+                "limit": max_results,
+            },
+        )
 
     return [
         (
