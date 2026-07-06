@@ -232,14 +232,8 @@ def build_cities_db_postgres() -> None:
                 region = admin1_map.get(f"{cc}.{a1}", "")
                 country = countries.get(cc, cc)
 
-                best_fr = pick_best_name(
-                    alt_best.get(info["id"], {}).get("fr"),
-                    info["name"]
-                )
-                best_en = pick_best_name(
-                    alt_best.get(info["id"], {}).get("en"),
-                    info["name"]
-                )
+                best_fr = info["name"]
+                best_en = info["name"]
 
                 display_fr = best_fr
                 display_en = best_en
