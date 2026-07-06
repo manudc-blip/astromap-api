@@ -105,6 +105,7 @@ def search_cities(prefix, max_results=20, lang="en"):
         WHERE rn = 1
         ORDER BY
             match_rank ASC,
+            CASE WHEN city_name = %(q)s THEN 0 ELSE 1 END,
             CASE WHEN country_code = 'FR' THEN 0 ELSE 1 END,
             CASE
                 WHEN feature_code IN ('PPLC', 'PPLA', 'PPLA2', 'PPLA3', 'PPLA4', 'PPL')
