@@ -80,15 +80,61 @@ class ThemeResult:
     def to_json(self): return self.payload
 
 def _parse_tz(tz_str: str):
-    # "Europe/Paris" ou "+01:00" / "-07:00"
-    if "/" in tz_str:
-        return pytz.timezone(tz_str)
+    """
+    Accepte :
+      - Fuseaux IANA : Europe/Paris, Europe/London,
+        America/New_York, etc.
+      - UTC, GMT, Z
+      - Décalages : +01:00, -07:00, +0100, -0700
+
+    Refuse les valeurs absentes ou invalides.
+    """
+    import re
+
+    if not isinstance(tz_str, str) or not tz_str.strip():
+        raise ValueError(
+            "Fuseau horaire manquant : impossible de "
+            "calculer le thème sans fuseau valide."
+        )
+
     s = tz_str.strip()
-    sign = 1 if s.startswith("+") else -1
-    parts = s.replace("+","").replace("-","").split(":")
-    hh = int(parts[0]) if parts and parts[0] else 0
-    mm = int(parts[1]) if len(parts) > 1 else 0
-    return pytz.FixedOffset(sign * (hh*60 + mm))
+
+    if s.upper() in ("UTC", "GMT", "Z"):
+        return pytz.UTC
+
+    # Fuseau géographique IANA
+    try:
+        return pytz.timezone(s)
+    except pytz.UnknownTimeZoneError:
+        pass
+
+    # Décalage UTC explicite
+    match = re.fullmatch(
+        r"([+-])(\d{2}):?(\d{2})", s
+    )
+
+    if match:
+        sign = 1 if match.group(1) == "+" else -1
+        hours = int(match.group(2))
+        minutes = int(match.group(3))
+
+        if hours > 23 or minutes > 59:
+            raise ValueError(
+                f"Décalage horaire invalide : {s}"
+            )
+
+        total = sign * (hours * 60 + minutes)
+
+        if abs(total) > 1439:
+            raise ValueError(
+                f"Décalage horaire hors limites : {s}"
+            )
+
+        return pytz.FixedOffset(total)
+
+    raise ValueError(
+        f"Fuseau horaire inconnu : {s}"
+    )
 
 def _sign_from_lon_fr(lon: float) -> str:
     """Convertit une longitude écliptique (0..360) en nom de signe FR."""
