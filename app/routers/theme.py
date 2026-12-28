@@ -71,6 +71,19 @@ def _get_lang_from_payload(payload: ThemeRequest) -> str:
         return "en"
     return "fr"
 
+def _build_ecliptic_layout(theme_data: dict, lang: str):
+    return build_ecliptic_render_layout(
+        theme_data,
+        width=1200,
+        height=900,
+        language=lang,
+        show_title=True,
+        show_houses=True,
+        show_aspects=True,
+        asset_base_url="https://astromap-api-production.up.railway.app/glyphes",
+    )
+
+
 @router.post("/full")
 def compute_theme_full(
     payload: ThemeRequest,
@@ -84,16 +97,7 @@ def compute_theme_full(
 
         theme_data = get_cached_theme_payload(payload)
 
-        ecliptic_layout = build_ecliptic_render_layout(
-            theme_data,
-            width=1200,
-            height=900,
-            language=lang,
-            show_title=True,
-            show_houses=True,
-            show_aspects=True,
-            asset_base_url="https://astromap-api-production.up.railway.app/glyphes",
-        )
+        ecliptic_layout = _build_ecliptic_layout(theme_data, lang)
 
         domitude_svg = get_cached_domitude_svg(payload, lang)
 
@@ -148,6 +152,26 @@ def compute_theme(payload: ThemeRequest, mode: str = Depends(get_access_mode)) -
         ) from exc
 
 
+@router.post("/interactive")
+def compute_theme_interactive(payload: ThemeRequest, mode: str = Depends(get_access_mode)):
+    """Données et géométrie du thème écliptique en un seul appel."""
+    require_trial_einstein(payload, mode)
+    try:
+        data = get_cached_theme_payload(payload)
+        lang = _get_lang_from_payload(payload)
+        return {
+            "data": data,
+            "ecliptic_layout": _build_ecliptic_layout(data, lang),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Erreur interne lors du calcul interactif du thème: {exc}",
+        ) from exc
+
+
 @router.post("/svg")
 def compute_theme_svg(payload: ThemeRequest, mode: str = Depends(get_access_mode)) -> Response:
     require_trial_einstein(payload, mode)
@@ -192,16 +216,7 @@ def compute_theme_ecliptic_layout(payload: ThemeRequest, mode: str = Depends(get
         if str(settings_dict.get("language", "fr")).lower().startswith("en"):
             lang = "en"
 
-        layout = build_ecliptic_render_layout(
-            data,
-            width=1200,
-            height=900,
-            language=lang,
-            show_title=True,
-            show_houses=True,
-            show_aspects=True,
-            asset_base_url="https://astromap-api-production.up.railway.app/glyphes",
-        )
+        layout = _build_ecliptic_layout(data, lang)
 
         return layout
 
