@@ -430,7 +430,10 @@ def render_transits_svg(
             transit_xy[name] = _pol_to_xy(cx, cy, r_aspect, ang)
 
     if (aspect_mode or "TN").upper() == "TT":
-        aspects_list = detect_aspects(transit_payload.get("planets", []))
+        aspects_list = detect_aspects(
+            transit_payload.get("planets", []),
+            exclude_sextiles_from_saturn=False,
+        )
 
         for a in aspects_list:
             if a.get("type") != "CONJ":
@@ -502,6 +505,7 @@ def render_transits_svg(
             natal_payload.get("planets", []),
             side_a="T",
             side_b="N",
+            exclude_sextiles_from_saturn=False,
         )
 
         for a in aspects_tn:
