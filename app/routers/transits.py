@@ -5,6 +5,7 @@ import json
 from app.security import get_access_mode, require_trial_einstein
 
 from app.schemas import ThemeRequest
+from app.routers.theme import get_cached_theme_payload
 from app.services.transits_service import compute_transits_payload
 from astromap.core.transits_svg import render_transits_svg
 
@@ -51,6 +52,51 @@ class TransitsRequest(ThemeRequest):
     transit_datetime_local: str
     aspect_mode: str = "TN"
 
+def _render_transits_svg(payload: TransitsRequest, data: dict) -> str:
+    lang = "fr"
+    settings_dict = payload.settings.model_dump()
+    if str(settings_dict.get("language", "fr")).lower().startswith("en"):
+        lang = "en"
+    
+    return render_transits_svg(
+        data["natal"],
+        data["transit"],
+        width=1400,
+        height=900,
+        language=lang,
+        aspect_mode=payload.aspect_mode,
+        asset_base_url="https://astromap-api-production.up.railway.app/glyphes",
+    )
+
+
+@router.post("/interactive")
+def compute_transits_interactive(
+    payload: TransitsRequest,
+    mode: str = Depends(get_access_mode),
+):
+    """Thème natal complet, détails des transits et SVG en un appel."""
+    require_trial_einstein(payload, mode)
+    try:
+        # Le thème natal du moteur de transits ne contient pas les données
+        # de domitude ajoutées par le service de thème. Conserver exactement
+        # les données que le panneau Détails et l'export JSON utilisaient.
+        theme_data = get_cached_theme_payload(payload)
+        data = get_cached_transits_payload(payload)
+        svg = _render_transits_svg(payload, data)
+        return {
+            "data": theme_data,
+            "transit": data["transit"],
+            "transits_svg": svg,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Erreur interne lors du calcul interactif des transits: {exc}",
+        ) from exc
+
+
 @router.post("/svg")
 def compute_transits_svg(
     payload: TransitsRequest,
@@ -60,20 +106,7 @@ def compute_transits_svg(
         require_trial_einstein(payload, mode)
         data = get_cached_transits_payload(payload)
 
-        lang = "fr"
-        settings_dict = payload.settings.model_dump()
-        if str(settings_dict.get("language", "fr")).lower().startswith("en"):
-            lang = "en"
-        
-        svg = render_transits_svg(
-            data["natal"],
-            data["transit"],
-            width=1400,
-            height=900,
-            language=lang,
-            aspect_mode=payload.aspect_mode,
-            asset_base_url="https://astromap-api-production.up.railway.app/glyphes",
-        )
+        svg = _render_transits_svg(payload, data)
 
         return Response(content=svg, media_type="image/svg+xml")
 
