@@ -172,6 +172,30 @@ def compute_theme_interactive(payload: ThemeRequest, mode: str = Depends(get_acc
         ) from exc
 
 
+@router.post("/domitude-interactive")
+def compute_theme_domitude_interactive(
+    payload: ThemeRequest,
+    mode: str = Depends(get_access_mode),
+):
+    """Données et SVG de domitude en un seul appel HTTP."""
+    require_trial_einstein(payload, mode)
+    try:
+        lang = _get_lang_from_payload(payload)
+        data = get_cached_theme_payload(payload)
+        svg = get_cached_domitude_svg(payload, lang)
+        return {
+            "data": data,
+            "domitude_svg": svg,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Erreur interne lors du calcul interactif de la domitude: {exc}",
+        ) from exc
+
+
 @router.post("/svg")
 def compute_theme_svg(payload: ThemeRequest, mode: str = Depends(get_access_mode)) -> Response:
     require_trial_einstein(payload, mode)
