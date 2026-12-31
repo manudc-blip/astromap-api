@@ -166,7 +166,8 @@ def identifier_zone(dom_deg):
 
 def calc_domitude_features(date_naissance: datetime,
                            latitude_deg: float,
-                           longitude_deg: float):
+                           longitude_deg: float,
+                           _local_inputs=None):
     """
     Calcule la domitude pour les 10 planètes principales.
 
@@ -186,6 +187,11 @@ def calc_domitude_features(date_naissance: datetime,
     lst_rad = math.radians(swe.sidtime(jd_ut) * 15 + longitude_deg)
     latitude_rad = math.radians(latitude_deg)
 
+    if _local_inputs is not None:
+        _local_inputs["lst_rad"] = lst_rad
+        _local_inputs["latitude_rad"] = latitude_rad
+        _local_inputs["planets"] = []
+
     out = []
     for i, p in enumerate(planetes):
         # Position équatoriale : AR (ascension droite), déclinaison
@@ -198,6 +204,12 @@ def calc_domitude_features(date_naissance: datetime,
         # Position écliptique pour connaître la longitude
         pos_ecl, _ = swe.calc_ut(jd_ut, p)  # par défaut : longitude/latitude écliptique
         lon_ecl_deg = pos_ecl[0]
+
+        if _local_inputs is not None:
+            _local_inputs["planets"].append({
+                "name": noms_planetes[i], "ra_rad": ar_rad, "decl_rad": decl_rad,
+                "decl_deg": decl_deg, "lon_deg": lon_ecl_deg,
+            })
 
         # Domitude en degrés 0..360
         dom_deg = calcul_domitude(ar_rad, decl_rad, lst_rad, latitude_rad)
@@ -237,7 +249,8 @@ def calc_domitude_features(date_naissance: datetime,
 
 def calc_sign_domitudes(date_naissance: datetime,
                         latitude_deg: float,
-                        longitude_deg: float):
+                        longitude_deg: float,
+                        _local_inputs=None):
     """
     Calcule la domitude des 12 débuts de signes : 0° Bélier, 0° Taureau, ..., 0° Poissons.
 
@@ -264,6 +277,11 @@ def calc_sign_domitudes(date_naissance: datetime,
     lst_rad = math.radians(swe.sidtime(jd_ut) * 15 + longitude_deg)
     latitude_rad = math.radians(latitude_deg)
 
+    if _local_inputs is not None:
+        _local_inputs["sign_lst_rad"] = lst_rad
+        _local_inputs["sign_latitude_rad"] = latitude_rad
+        _local_inputs["signs"] = []
+
     out = []
     for idx, name in enumerate(SIGN_NAMES):
         # 0°, 30°, 60° ... 330° écliptiques, latitude = 0
@@ -272,6 +290,11 @@ def calc_sign_domitudes(date_naissance: datetime,
 
         ar_rad = math.radians(ra_deg)
         decl_rad = math.radians(dec_deg)
+
+        if _local_inputs is not None:
+            _local_inputs["signs"].append({
+                "name": name, "ra_rad": ar_rad, "decl_rad": decl_rad,
+            })
 
         # Domitude en degrés 0..360 (même algorithme que pour les planètes)
         dom_deg = calcul_domitude(ar_rad, decl_rad, lst_rad, latitude_rad)
@@ -292,13 +315,18 @@ def build_domitude_payload(date_naissance: datetime,
     - 'domitudes'    : liste des planètes en domitude
     - 'sign_domitudes': liste des 12 débuts de signes en domitude
     """
+    # Phase 4C1 : contrat additif. Les résultats Python restent inchangés.
+    local_inputs = {"version": 1}
     dom_planets = calc_domitude_features(date_naissance,
                                          latitude_deg,
-                                         longitude_deg)
+                                         longitude_deg,
+                                         _local_inputs=local_inputs)
     dom_signs = calc_sign_domitudes(date_naissance,
                                     latitude_deg,
-                                    longitude_deg)
+                                    longitude_deg,
+                                    _local_inputs=local_inputs)
     return {
         "domitudes": dom_planets,
         "sign_domitudes": dom_signs,
+        "domitude_local_inputs": local_inputs,
     }
