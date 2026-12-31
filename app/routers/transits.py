@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
 from functools import lru_cache
 import json
+import re
+import logging
 
 from app.security import get_access_mode, require_trial_einstein
 
@@ -9,6 +11,8 @@ from app.routers.theme import get_cached_theme_payload
 from app.services.transits_service import compute_transits_payload
 from astromap.core.transits_svg import render_transits_svg
 
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/transits", tags=["transits"])
 
@@ -51,8 +55,13 @@ def get_cached_transits_payload(payload: "TransitsRequest"):
 class TransitsRequest(ThemeRequest):
     transit_datetime_local: str
     aspect_mode: str = "TN"
+    # Additif : les anciens clients continuent de recevoir leur SVG.
+    local_render: bool = False
 
-def _render_transits_svg(payload: TransitsRequest, data: dict) -> str:
+def _render_transits_svg(
+    payload: TransitsRequest, data: dict,
+    asset_base_url: str = "https://astromap-api-production.up.railway.app/glyphes",
+) -> str:
     lang = "fr"
     settings_dict = payload.settings.model_dump()
     if str(settings_dict.get("language", "fr")).lower().startswith("en"):
@@ -65,8 +74,44 @@ def _render_transits_svg(payload: TransitsRequest, data: dict) -> str:
         height=900,
         language=lang,
         aspect_mode=payload.aspect_mode,
-        asset_base_url="https://astromap-api-production.up.railway.app/glyphes",
+        asset_base_url=asset_base_url,
     )
+
+
+def _transit_svg_fingerprint(svg: str) -> str:
+    """4C4 : empreinte de concordance, non un mécanisme de sécurité."""
+    normalized = re.sub(r">\s+<", "><", svg)
+    normalized = re.sub(r"\s+/>", "/>", normalized)
+    h = 0xcbf29ce484222325
+    for byte in normalized.encode("utf-8"):
+        h = ((h ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return f"{h:016x}"
+
+
+def build_local_transits_response(payload: TransitsRequest, theme_data: dict, data: dict) -> dict:
+    # Le moteur graphique historique reste temporairement la référence.
+    # Pas de second calcul astronomique ni de SVG envoyé au navigateur.
+    svg = _render_transits_svg(payload, data, asset_base_url="/glyphes-v1")
+    lang = "en" if str(payload.settings.model_dump().get("language", "fr")).lower().startswith("en") else "fr"
+    mode = "TT" if (payload.aspect_mode or "TN").upper() == "TT" else "TN"
+    result = {
+        "data": theme_data,
+        "transit": data["transit"],
+        "transit_local_reference": {
+            "version": 1,
+            "language": lang,
+            "mode": mode,
+            "fingerprint": _transit_svg_fingerprint(svg),
+        },
+    }
+    # Le thème natal du moteur Transits n'a normalement que les champs du
+    # thème de base. Si les données graphiques diffèrent du thème enrichi,
+    # les conserver telles quelles sans modifier le panneau Détails.
+    keys = ("axes", "houses", "planets", "aspects", "meta")
+    render_natal = {key: data["natal"].get(key) for key in keys}
+    if any(theme_data.get(key) != render_natal[key] for key in keys):
+        result["render_natal"] = render_natal
+    return result
 
 
 @router.post("/interactive")
@@ -82,6 +127,12 @@ def compute_transits_interactive(
         # les données que le panneau Détails et l'export JSON utilisaient.
         theme_data = get_cached_theme_payload(payload)
         data = get_cached_transits_payload(payload)
+        if payload.local_render:
+            try:
+                return build_local_transits_response(payload, theme_data, data)
+            except Exception:
+                logger.exception("Impossible de produire la référence locale des transits")
+                # Ne jamais pénaliser l'utilisateur sur une erreur de validation.
         svg = _render_transits_svg(payload, data)
         return {
             "data": theme_data,
