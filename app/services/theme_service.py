@@ -1,7 +1,37 @@
 from datetime import datetime
+import logging
 
 from astromap.core.theme import Theme
 from astromap.core.domitude_conditionaliste import build_domitude_payload
+from astromap.core.ret_hp import compute_planet_hierarchy, compute_ret_box_colors
+from astromap.core.ret_families import compute_ret_ranking
+from astromap.core.signs_hierarchy import rank_signs
+from astromap.core.ret_svg import _extract_angular_set, _planet_signs
+
+logger = logging.getLogger(__name__)
+
+
+def build_ret_local_reference(data: dict) -> dict:
+    """Phase 4C2 : référence de validation issue des fonctions RET en production.
+    Aucun nouveau calcul Swiss Ephemeris, aucun SVG supplémentaire.
+    """
+    ranks, ordered, info = compute_planet_hierarchy(data, data)
+    colors = compute_ret_box_colors(ordered, _extract_angular_set(data), data.get("aspects", []) or [])
+    ret_order, details = compute_ret_ranking(ranks)
+    planet_signs = _planet_signs(data, data)
+    return {
+        "version": 1,
+        "ordered": ordered,
+        "dominantes": [d["planete"] for d in info["dominantes"]],
+        "sous_dom": info["sous_dom"],
+        "nd": info["nd"],
+        "colors": colors,
+        "ret_order": ret_order,
+        "family_scores": details["family_scores"],
+        "sign_rank": rank_signs(data.get("planets", []) or [], ranks),
+        "planet_signs": {p: planet_signs.get(p) for p in ordered},
+    }
+
 
 
 def compute_theme_payload(
@@ -44,4 +74,10 @@ def compute_theme_payload(
     )
 
     data.update(domitude_data)
+    # Contrat additif : le fonctionnement historique reste disponible.
+    # Une anomalie de la référence RET ne doit jamais bloquer les autres onglets.
+    try:
+        data["ret_local_reference"] = build_ret_local_reference(data)
+    except Exception:
+        logger.exception("Impossible de produire la référence RET locale")
     return data
